@@ -1,0 +1,669 @@
+# =====================================================================
+# IST3110 Introduction to R Programming - Term Project (Fall 2026-2027)
+# Student Performance in Portuguese Language Course
+# Data: UCI Student Performance - student-por.csv
+#
+# Group members:
+#   Name Surname - Student No: 00000000
+#
+# Put this script and student-por.csv in the same folder and set it as
+# the working directory (Session > Set Working Directory > To Source File Location).
+# =====================================================================
+# ======================================================================
+# INTRODUCTION
+# ======================================================================
+
+# ---- Data source ---------------------------------------------
+# The dataset used in this project is the Student Performance dataset from the UCI Machine Learning Repository (Cortez & Silva, 2008). The data were collected in 2005-2006 from two secondary schools in Portugal (Gabriel Pereira and Mousinho da Silveira) by using school reports and questionnaires.
+#
+# - Source: <https://archive.ics.uci.edu/dataset/320/student+performance>
+# - Two files are available: one for the Mathematics course (student-mat.csv) and one for the Portuguese language course (student-por.csv).
+# - In this project only the Portuguese language course (student-por.csv) is used. It has more observations (649 students vs. 395 in Mathematics) and far fewer students with a final grade of 0, so group comparisons are more reliable.
+
+# ---- Data explanation ----------------------------------------
+# The dataset has 649 observations (students) and 33 variables.
+#
+# | Variable | Description | Type |
+# |---|---|---|
+# | school | Student's school (GP: Gabriel Pereira, MS: Mousinho da Silveira) | Nominal |
+# | sex | Student's sex (F: female, M: male) | Nominal |
+# | age | Student's age (15 to 22) | Numeric |
+# | address | Home address type (U: urban, R: rural) | Nominal |
+# | famsize | Family size (LE3: ≤ 3, GT3: > 3) | Nominal |
+# | Pstatus | Parents' cohabitation status (T: together, A: apart) | Nominal |
+# | Medu, Fedu | Mother's / father's education (0: none to 4: higher education) | Ordinal |
+# | Mjob, Fjob | Mother's / father's job (teacher, health, services, at_home, other) | Nominal |
+# | reason | Reason to choose this school (home, reputation, course, other) | Nominal |
+# | guardian | Student's guardian (mother, father, other) | Nominal |
+# | traveltime | Home to school travel time (1: < 15 min to 4: > 1 hour) | Ordinal |
+# | studytime | Weekly study time (1: < 2 hours to 4: > 10 hours) | Ordinal |
+# | failures | Number of past class failures (0 to 3) | Numeric |
+# | schoolsup, famsup, paid, activities, nursery, higher, internet, romantic | Yes / no questions (extra school support, family support, paid classes, extra-curricular activities, attended nursery, wants higher education, internet at home, in a romantic relationship) | Nominal |
+# | famrel, freetime, goout, Dalc, Walc, health | Quality of family relationships, free time, going out with friends, workday alcohol consumption, weekend alcohol consumption, health status (1: very low to 5: very high) | Ordinal |
+# | absences | Number of school absences (0 to 32 in this file) | Numeric |
+# | G1, G2, G3 | First period, second period and final grade (0 to 20) | Numeric |
+
+# ---- Why is this dataset suitable? ---------------------------
+# - It has enough observations (n = 649) and no missing values.
+# - It contains many categorical variables that must be converted to factors, so data preparation with dplyr is meaningful.
+# - It has a continuous outcome (final grade G3) that can be compared across groups with boxplots, t-tests / Mann-Whitney U tests and ANOVA / Kruskal-Wallis tests.
+# - It has pairs of categorical variables for chi-square tests, numeric variables for correlation analysis and three repeated grades of the same student (G1, G2, G3) for paired comparisons.
+
+# ======================================================================
+# DATA PREPARATION
+# ======================================================================
+
+# ---- Loading the packages ------------------------------------
+
+library(tidyverse)
+library(rstatix)
+library(ggpubr) # For easy data-visualization
+
+# ---- Importing the data --------------------------------------
+# The file is separated with semicolons (;), so sep = ";" is used in read.csv().
+
+student <- read.csv("student-por.csv", header = TRUE, sep = ";")
+
+dim(student)
+
+str(student)
+
+# ---- Checking missing values ---------------------------------
+
+sum(is.na(student))
+
+# There are no missing values in the dataset, so no imputation is needed.
+
+# ---- Creating new variables ----------------------------------
+# Four new variables are created before the factor conversion:
+#
+# - alcohol_index: total alcohol consumption (Dalc + Walc, between 2 and 10). It must be calculated while Dalc and Walc are still numeric.
+# - pass_fail: in the Portuguese grading system 10 out of 20 is the passing grade.
+# - absence_level: absences are strongly right-skewed, so they are grouped as none (0), low (1-5) and high (6 or more).
+# - student_id: an id number for each student, needed for the paired (repeated) comparisons of G1, G2 and G3.
+
+student <- student %>%
+  mutate(
+    alcohol_index = Dalc + Walc,
+    pass_fail = factor(ifelse(G3 >= 10, "Pass", "Fail"),
+                       levels = c("Fail", "Pass")),
+    absence_level = cut(absences, breaks = c(-1, 0, 5, max(absences)),
+                        labels = c("None (0)", "Low (1-5)", "High (6+)")),
+    student_id = 1:n()
+  )
+
+# ---- Converting variables to factors -------------------------
+# Categorical variables are stored as characters or numbers in the raw file. They are converted to factors with meaningful labels so that R treats them as groups in the tests and graphs.
+#
+# Helper function for yes/no variables
+yes_no <- function(x){
+  factor(x, levels = c("no", "yes"), labels = c("No", "Yes"))
+}
+
+# Labels used for the 1-5 scale variables
+scale_labels <- c("Very low", "Low", "Medium", "High", "Very high")
+
+student <- student %>%
+  mutate(
+    school = factor(school, levels = c("GP", "MS"),
+                    labels = c("Gabriel Pereira", "Mousinho da Silveira")),
+    sex = factor(sex, levels = c("F", "M"), labels = c("Female", "Male")),
+    address = factor(address, levels = c("U", "R"), labels = c("Urban", "Rural")),
+    famsize = factor(famsize, levels = c("LE3", "GT3"), labels = c("3 or less", "More than 3")),
+    Pstatus = factor(Pstatus, levels = c("T", "A"), labels = c("Together", "Apart")),
+    Medu = factor(Medu, levels = 0:4,
+                  labels = c("None", "Primary", "5th-9th grade", "Secondary", "Higher")),
+    Fedu = factor(Fedu, levels = 0:4,
+                  labels = c("None", "Primary", "5th-9th grade", "Secondary", "Higher")),
+    Mjob = factor(Mjob, levels = c("at_home", "health", "other", "services", "teacher"),
+                  labels = c("At home", "Health", "Other", "Services", "Teacher")),
+    Fjob = factor(Fjob, levels = c("at_home", "health", "other", "services", "teacher"),
+                  labels = c("At home", "Health", "Other", "Services", "Teacher")),
+    reason = factor(reason, levels = c("home", "reputation", "course", "other"),
+                    labels = c("Close to home", "Reputation", "Course", "Other")),
+    guardian = factor(guardian, levels = c("mother", "father", "other"),
+                      labels = c("Mother", "Father", "Other")),
+    traveltime = factor(traveltime, levels = 1:4,
+                        labels = c("<15 min", "15-30 min", "30-60 min", ">60 min")),
+    studytime = factor(studytime, levels = 1:4,
+                       labels = c("<2 hours", "2-5 hours", "5-10 hours", ">10 hours")),
+    famrel = factor(famrel, levels = 1:5, labels = scale_labels),
+    freetime = factor(freetime, levels = 1:5, labels = scale_labels),
+    goout = factor(goout, levels = 1:5, labels = scale_labels),
+    Dalc = factor(Dalc, levels = 1:5, labels = scale_labels),
+    Walc = factor(Walc, levels = 1:5, labels = scale_labels),
+    health = factor(health, levels = 1:5, labels = scale_labels),
+    across(c(schoolsup, famsup, paid, activities, nursery, higher, internet, romantic),
+           yes_no)
+  )
+
+str(student)
+
+# ======================================================================
+# DESCRIPTIVE STATISTICS
+# ======================================================================
+
+# ---- Numeric variables ---------------------------------------
+
+student %>%
+  select(age, failures, absences, alcohol_index, G1, G2, G3) %>%
+  get_summary_stats(type = "common")
+
+# ---- Categorical variables -----------------------------------
+
+student %>% freq_table(school)
+
+student %>% freq_table(sex, school)
+
+student %>% freq_table(pass_fail)
+
+student %>% freq_table(absence_level)
+
+# ---- Final grade by school and sex ---------------------------
+
+student %>%
+  group_by(school, sex) %>%
+  summarise(
+    n = n(),
+    mean_G3 = mean(G3),
+    sd_G3 = sd(G3),
+    pass_rate = mean(pass_fail == "Pass")
+  ) %>%
+  arrange(desc(mean_G3))
+
+# ---- Students with a final grade of 0 ------------------------
+# Some students have a final grade of 0. These students are examined separately because a grade of 0 may mean that the student did not take the final exam.
+
+student %>%
+  filter(G3 == 0) %>%
+  select(school, sex, failures, absences, G1, G2, G3) %>%
+  arrange(G2)
+
+# ---- Students with the highest number of absences ------------
+
+student %>%
+  select(school, sex, age, absences, G3) %>%
+  slice_max(absences, n = 5)
+
+# ---- Outliers ------------------------------------------------
+
+student %>% identify_outliers(G3) %>% select(school, sex, G1, G2, G3, is.outlier, is.extreme)
+
+# ======================================================================
+# EXPLORATORY DATA ANALYSIS
+# ======================================================================
+
+# ---- Distribution of the final grade -------------------------
+
+ggplot(student, aes(G3)) +
+  geom_histogram(binwidth = 1, fill = "steelblue", color = "white") +
+  ggtitle("Histogram of the final grade (G3)") +
+  xlab("Final grade (0-20)") +
+  ylab("Number of students") +
+  theme_bw()
+
+ggplot(student, aes(G3, fill = sex)) +
+  geom_histogram(binwidth = 1) +
+  facet_grid(~ school) +
+  ggtitle("Final grade by school and sex") +
+  xlab("Final grade (0-20)") +
+  ylab("Number of students") +
+  theme_bw()
+
+# ---- Distribution of absences --------------------------------
+
+ggplot(student, aes(absences)) +
+  geom_histogram(binwidth = 1, fill = "darkgreen", color = "white") +
+  ggtitle("Histogram of the number of absences") +
+  xlab("Number of absences") +
+  ylab("Number of students") +
+  theme_bw()
+
+ggplot(data = student) +
+  geom_boxplot(mapping = aes(y = absences)) +
+  ggtitle("Boxplot of the number of absences") +
+  theme_bw()
+
+# ---- Final grade across groups -------------------------------
+
+ggplot(data = student) +
+  geom_boxplot(mapping = aes(x = absence_level, y = G3, fill = absence_level)) +
+  facet_grid(~ school) +
+  ggtitle("Final grade by absence level and school") +
+  xlab("Absence level") +
+  ylab("Final grade") +
+  theme_bw()
+
+ggboxplot(student, x = "higher", y = "G3",
+          color = "higher", palette = "jco",
+          facet.by = "sex",
+          xlab = "Wants to take higher education", ylab = "Final grade")
+
+student %>% group_by(school, pass_fail) %>%
+  summarise(
+    n = n()
+  ) %>% ggbarplot(x = 'school', y = 'n', fill = 'pass_fail',
+                  label = TRUE, lab.pos = "in", lab.col = 'white',
+                  palette = c("#FC4E07", "#00AFBB"),
+                  xlab = "School", ylab = "Number of students")
+
+# ======================================================================
+# OVERVIEW OF THE HYPOTHESES
+# ======================================================================
+# The table below summarizes the six hypotheses, the types of the variables and the tests used. For each hypothesis the normality assumption was checked first with the Shapiro-Wilk test (H0: the data are normally distributed). If the data are not normal, the parametric test cannot be used, so there is no need to check the equality of variances with Levene's test, and the non-parametric alternative is applied directly.
+#
+# | # | Research question | Variables | Parametric test | Non-parametric test (used) |
+# |---|---|---|---|---|
+# | 1 | Does the final grade differ between schools? | G3 (numeric) ~ school (2 groups) | Independent samples t-test | Mann-Whitney U |
+# | 2 | Does weekly study time affect the final grade? | G3 (numeric) ~ studytime (4 groups) | One-Way ANOVA + Tukey | Kruskal-Wallis + Dunn |
+# | 3 | Is weekend alcohol consumption related to sex? | Walc (categorical) × sex (categorical) | – | Chi-square test of independence |
+# | 4 | Is alcohol consumption related to the final grade? | alcohol_index (numeric) & G3 (numeric) | Pearson correlation | Spearman correlation |
+# | 5 | Is the first period grade related to the final grade? | G1 (numeric) & G3 (numeric) | Pearson correlation | Spearman correlation |
+# | 6 | Do grades change over the three periods? | G1, G2, G3 (same students) | Repeated measures ANOVA | Friedman + paired Wilcoxon |
+
+# ======================================================================
+# HYPOTHESIS 1: FINAL GRADE VS SCHOOL
+# ======================================================================
+# Does the final grade (G3) differ between the two schools?
+#
+# - H0: The final grades of Gabriel Pereira and Mousinho da Silveira students come from the same distribution (the average grades are equal).
+# - H1: The final grades of the two schools come from different distributions (the average grades are not equal).
+#
+# Why this hypothesis? The two schools are in different towns and may have different teaching quality and student profiles. In the descriptive statistics the pass rate of Mousinho da Silveira was clearly lower, so we want to test whether this difference is statistically significant.
+#
+# Why this test? The dependent variable (G3) is numeric and the independent variable (school) is categorical with two independent groups. Therefore we should either employ an independent samples t-test (if the data are normal) or its non-parametric alternative, the Mann-Whitney U test.
+
+# ---- Visualization -------------------------------------------
+
+ggboxplot(student, x = 'school', y = 'G3',
+          color = 'school',
+          palette = "jco",
+          add = 'jitter',
+          xlab = "School", ylab = "Final grade")
+
+student %>% group_by(school) %>%
+  get_summary_stats(G3, type = 'mean_sd')
+
+# The boxplot shows that students of Gabriel Pereira have higher final grades than students of Mousinho da Silveira (mean 12.6 vs. 10.6). The final grades of Mousinho da Silveira are also more spread out (sd 3.83 vs. 2.63), and almost all students with a final grade of 0 are in this school.
+
+# ---- Normality Assumption ------------------------------------
+
+student %>% group_by(school) %>%
+  shapiro_test(G3)
+
+# Both p-values are smaller than 0.05, so we reject the null hypothesis of normality. The final grade is not normally distributed in either school, and the normality assumption of the independent samples t-test is violated.
+#
+# Choice of the test: Since the data are not normal, the t-test cannot be used. The equality of variances (Levene's test) is an assumption of the t-test only, so there is no need to check it. We directly employ the non-parametric Mann-Whitney U test, which does not require normality.
+
+# ---- Mann-Whitney U Test -------------------------------------
+
+stat.test <- student %>%
+  wilcox_test(G3 ~ school, paired = F)
+stat.test
+
+student %>% wilcox_effsize(G3 ~ school)
+
+# p < 0.05 (p = 3.79e-13), so we reject H0. The final grades of the two schools come from different distributions. The effect size (r = 0.285) is small.
+
+ggboxplot(student, x = 'school', y = 'G3',
+          color = 'school',
+          palette = "jco",
+          xlab = "School", ylab = "Final grade") +
+  stat_pvalue_manual(stat.test, label = "p value = {p}",
+                     y.position = 21)
+
+ggboxplot(student, x = 'school', y = 'G3',
+          fill = 'school',
+          palette = "jco",
+          facet.by = "sex",
+          xlab = "School", ylab = "Final grade")
+
+# Conclusion: There is a significant difference between the final grades of the two schools. Students of Gabriel Pereira have higher final grades than students of Mousinho da Silveira. The faceted graph shows that this difference holds for both female and male students.
+
+# ======================================================================
+# HYPOTHESIS 2: FINAL GRADE VS WEEKLY STUDY TIME
+# ======================================================================
+# Does weekly study time (studytime, 4 groups) affect the final grade (G3)?
+#
+# - H0: All study time groups are drawn from the same distribution (mu1 = mu2 = mu3 = mu4).
+# - H1: At least one study time group is drawn from a different distribution.
+#
+# Why this hypothesis? Study time is one of the few variables that a student can control. Testing its effect on the final grade shows whether studying more is really reflected in the grades.
+#
+# Why this test? The dependent variable (G3) is numeric and the independent variable (studytime) is categorical with four independent groups (more than two). Therefore we should either employ a One-Way ANOVA (if the data are normal) or its non-parametric alternative, the Kruskal-Wallis test. If a difference is found, a multiple comparison test shows which groups are different.
+
+# ---- Visualization -------------------------------------------
+
+ggboxplot(student, x = 'studytime', y = 'G3',
+          color = 'studytime',
+          palette = "jco",
+          xlab = "Weekly study time", ylab = "Final grade")
+
+student %>% group_by(studytime) %>%
+  get_summary_stats(G3, type = 'median_iqr')
+
+# The boxplot shows that the median final grade increases with study time: 11 for less than 2 hours, 12 for 2-5 hours and 13 for 5-10 hours and more than 10 hours.
+
+# ---- Normality Assumption ------------------------------------
+
+student %>% group_by(studytime) %>%
+  shapiro_test(G3)
+
+# p < 0.05 for three of the four groups. Only the "more than 10 hours" group is normally distributed. The final grade is not normally distributed, so the normality assumption of ANOVA is violated.
+#
+# Choice of the test: Since the data are not normal, ANOVA cannot be used. The equality of variances (Levene's test) is an assumption of ANOVA, so there is no need to check it. We directly employ the non-parametric Kruskal-Wallis test, and the Dunn test for the multiple comparisons.
+
+# ---- Kruskal-Wallis Test -------------------------------------
+
+student %>% kruskal_test(G3 ~ studytime)
+
+student %>% kruskal_effsize(G3 ~ studytime)
+
+# p < 0.05 (p = 6.84e-11), so we reject H0. At least one study time group comes from a different distribution. The effect size (eta2[H] = 0.073) is moderate.
+
+# ---- Multiple Comparison -------------------------------------
+
+pairwise.test <- student %>% dunn_test(G3 ~ studytime)
+pairwise.test
+
+# The Dunn test shows that students who study less than 2 hours have significantly lower final grades than all the other groups. Students who study 2-5 hours also have lower grades than students who study 5-10 hours. The differences between 2-5 hours and more than 10 hours, and between 5-10 hours and more than 10 hours, are not significant.
+
+ggboxplot(student, x = 'studytime', y = 'G3',
+          color = 'studytime',
+          palette = "jco",
+          xlab = "Weekly study time", ylab = "Final grade") +
+  stat_pvalue_manual(pairwise.test, label = "p.adj.signif",
+                     y.position = c(20, 22.5, 25, 21.25, 23.75, 20))
+
+ggplot(data = student) +
+  geom_boxplot(mapping = aes(x = studytime, y = G3, fill = sex)) +
+  facet_wrap(~ school) +
+  ggtitle("Final grade by weekly study time, sex and school") +
+  xlab("Weekly study time") +
+  ylab("Final grade") +
+  theme_bw()
+
+# Conclusion: Weekly study time affects the final grade. The main difference is between students who study less than 2 hours a week and the others. Studying more than 5 hours a week does not bring a significant additional increase.
+
+# ======================================================================
+# HYPOTHESIS 3: WEEKEND ALCOHOL CONSUMPTION VS SEX
+# ======================================================================
+# Is weekend alcohol consumption (Walc) related to the sex of the student?
+#
+# - H0: Weekend alcohol consumption and sex are independent.
+# - H1: Weekend alcohol consumption and sex are not independent.
+#
+# Why this hypothesis? Alcohol use is an important risk behaviour among teenagers. We want to see whether male and female students have different drinking habits at weekends.
+#
+# Why this test? Both variables are categorical (Walc has 5 levels, sex has 2 levels). The relationship between two categorical variables is tested with the chi-square test of independence. Normality is not an assumption of this test; instead, the expected frequency of every cell should be at least 5.
+
+# ---- Cross table ---------------------------------------------
+
+table_walc_sex <- table(student$Walc, student$sex)
+table_walc_sex
+
+student %>% freq_table(sex, Walc)
+
+# ---- Visualization -------------------------------------------
+
+student %>% group_by(sex, Walc) %>%
+  summarise(
+    n = n()
+  ) %>% ggbarplot(x = 'Walc', y = 'n', fill = 'sex',
+                  position = position_dodge(),
+                  label = TRUE, lab.pos = "out",
+                  palette = "jco",
+                  xlab = "Weekend alcohol consumption", ylab = "Number of students")
+
+student %>% group_by(sex, Walc) %>%
+  summarise(
+    n = n()
+  ) %>%
+  mutate(freq_prop = n / sum(n),
+         freq_prop = round(freq_prop, 2)) %>%
+  ggbarplot(x = 'Walc', y = 'freq_prop', fill = 'sex',
+            position = position_dodge(),
+            label = TRUE, lab.pos = "out",
+            palette = "jco",
+            xlab = "Weekend alcohol consumption", ylab = "Proportion within sex")
+
+# Most female students (46%) are in the "very low" weekend alcohol consumption group, while male students are spread more evenly. 35.7% of male students are in the "high" or "very high" groups, compared to 9.7% of female students.
+
+# ---- Assumption: expected frequencies ------------------------
+# The chi-square test requires that the expected frequency of every cell is at least 5.
+
+expected_freq(chisq_test(table_walc_sex))
+
+# All the expected frequencies are larger than 5 (the smallest one is 18.4), so the chi-square test can be applied.
+
+# ---- Chi-square Test of Independence -------------------------
+
+chisq_test(table_walc_sex)
+
+cramer_v(table_walc_sex)
+
+# p < 0.05 (p = 1.89e-15), so we reject H0. Weekend alcohol consumption and sex are not independent. Cramér's V is 0.34, which indicates a moderate association.
+#
+# Conclusion: Weekend alcohol consumption is related to sex. Male students drink more alcohol at weekends than female students.
+
+# ======================================================================
+# HYPOTHESIS 4: TOTAL ALCOHOL CONSUMPTION VS FINAL GRADE
+# ======================================================================
+# Is there a relationship between total alcohol consumption (alcohol_index = Dalc + Walc) and the final grade (G3)?
+#
+# - H0: There is no correlation between alcohol consumption and final grade (rho = 0).
+# - H1: There is a correlation between alcohol consumption and final grade (rho != 0).
+#
+# Why this hypothesis? In Hypothesis 3 we found that alcohol consumption differs by sex. Now we test whether alcohol consumption is also related to academic success.
+#
+# Why this test? Both variables are numeric, so the relationship is measured with a correlation test. Pearson correlation is used if both variables are normally distributed; otherwise its non-parametric alternative, Spearman's rank correlation, is used.
+
+# ---- Visualization -------------------------------------------
+
+ggboxplot(student, x = 'alcohol_index', y = 'G3',
+          color = 'alcohol_index',
+          xlab = "Total alcohol consumption (2-10)", ylab = "Final grade") +
+  theme(legend.position = "none")
+
+ggplot(data = student) +
+  geom_point(mapping = aes(x = alcohol_index, y = G3, color = sex), alpha = 0.4) +
+  facet_wrap(~ school) +
+  ggtitle("Final grade vs total alcohol consumption") +
+  xlab("Total alcohol consumption (2-10)") +
+  ylab("Final grade") +
+  theme_bw()
+
+# The boxplots show that the final grade tends to decrease as total alcohol consumption increases, especially for the highest consumption levels.
+
+# ---- Normality Assumption ------------------------------------
+# Pearson correlation assumes that both variables are normally distributed.
+
+student %>% shapiro_test(alcohol_index, G3)
+
+# Both p-values are smaller than 0.05, so neither variable is normally distributed. In addition, alcohol_index is an ordinal score. Therefore Spearman's rank correlation is used instead of Pearson correlation.
+
+# ---- Spearman Correlation Test -------------------------------
+
+student %>% cor_test(alcohol_index, G3, method = "spearman")
+
+student %>% group_by(sex) %>%
+  cor_test(alcohol_index, G3, method = "spearman")
+
+# p < 0.05, so we reject H0. The correlation coefficient is -0.20, which indicates a weak negative relationship between total alcohol consumption and the final grade.
+#
+# When the test is applied separately for each sex, the relationship is not significant for female students (r = 0.003, p = 0.955), but it is significant and moderate for male students (r = -0.37, p = 5.79e-10).
+#
+# Conclusion: Higher alcohol consumption is related to lower final grades. This relationship mainly comes from male students.
+
+# ======================================================================
+# HYPOTHESIS 5: FIRST PERIOD GRADE VS FINAL GRADE
+# ======================================================================
+# Is the first period grade (G1) related to the final grade (G3)?
+#
+# - H0: There is no correlation between the first period grade and the final grade (rho = 0).
+# - H1: There is a correlation between the first period grade and the final grade (rho != 0).
+#
+# Why this hypothesis? If the first period grade is strongly related to the final grade, teachers can identify students at risk early in the year and support them.
+#
+# Why this test? Both G1 and G3 are numeric, so a correlation test is used. Pearson correlation requires normality; Spearman correlation is the non-parametric alternative.
+
+# ---- Visualization -------------------------------------------
+
+ggplot(data = student) +
+  geom_point(mapping = aes(x = G1, y = G3, color = school, shape = school), alpha = 0.5) +
+  ggtitle("First period grade vs final grade") +
+  xlab("First period grade (G1)") +
+  ylab("Final grade (G3)") +
+  theme_bw()
+
+# The scatterplot shows a strong positive linear relationship between the first period grade and the final grade. The points at G3 = 0 are the students who probably did not take the final exam.
+
+# ---- Normality Assumption ------------------------------------
+
+student %>% shapiro_test(G1, G3)
+
+# Both p-values are smaller than 0.05, so the variables are not normally distributed and the normality assumption of Pearson correlation is violated. Spearman correlation is therefore the main test; the Pearson correlation is also reported only for comparison.
+
+# ---- Correlation Tests ---------------------------------------
+
+student %>% cor_test(G1, G3, method = "pearson")
+
+student %>% cor_test(G1, G3, method = "spearman")
+
+# The same analysis without the students who have a final grade of 0:
+
+student %>% filter(G3 > 0) %>%
+  cor_test(G1, G3, method = "spearman")
+
+# All p-values are smaller than 0.05, so we reject H0. The Pearson correlation is 0.83 and the Spearman correlation is 0.88. The result does not change when the students with a final grade of 0 are excluded (r = 0.88).
+
+# ---- Correlation matrix of the numeric variables -------------
+
+student %>% select(age, failures, absences, alcohol_index, G1, G2, G3) %>%
+  cor_mat(method = "spearman")
+
+student %>% select(age, failures, absences, alcohol_index, G1, G2, G3) %>%
+  cor_mat(method = "spearman") %>%
+  cor_reorder() %>%
+  pull_lower_triangle() %>%
+  cor_plot()
+
+# The correlation matrix shows that G1, G2 and G3 are very strongly related to each other (0.88 to 0.94). Among the other numeric variables, the number of past failures has the strongest relationship with the final grade (-0.45, moderate negative).
+#
+# Conclusion: There is a strong positive relationship between the first period grade and the final grade. Students who are successful in the first period are also successful at the end of the year.
+
+# ======================================================================
+# HYPOTHESIS 6: CHANGE OF GRADES OVER THE THREE PERIODS
+# ======================================================================
+# Do the grades of the same students change over the first period (G1), the second period (G2) and the final (G3)?
+#
+# - H0: The grades of the three periods are drawn from the same distribution (the median grades are equal).
+# - H1: The grades of at least one period are drawn from a different distribution.
+#
+# Why this hypothesis? The dataset contains three grades of the same student during the school year. This allows us to test whether students improve over time.
+#
+# Why this test? The same students are measured three times, so the groups are not independent and a repeated measures (paired) test is needed. With two periods the paired t-test or the Wilcoxon signed-rank test would be used; with three periods the parametric option is repeated measures ANOVA and the non-parametric option is the Friedman test. Pairwise comparisons are made with the paired Wilcoxon test.
+
+# ---- Preparing the data in long format -----------------------
+
+grades_long <- student %>%
+  select(student_id, school, G1, G2, G3) %>%
+  pivot_longer(
+    cols = G1:G3,
+    names_to = "period",
+    values_to = "grade"
+  ) %>%
+  mutate(period = factor(period))
+grades_long %>% head()
+
+grades_long %>% group_by(period) %>%
+  get_summary_stats(grade, type = 'common')
+
+# ---- Visualization -------------------------------------------
+
+ggboxplot(grades_long, x = "period", y = "grade",
+          color = "period", palette = "jco",
+          add = "mean",
+          xlab = "Period", ylab = "Grade")
+
+# ggpaired() connects the two measurements of the same student. It works with two periods, so the change from the second period to the final is shown below.
+
+ggpaired(grades_long %>% filter(period != "G1"), x = "period", y = "grade",
+         color = "period", palette = "jco",
+         line.color = "gray", line.size = 0.1,
+         xlab = "Period", ylab = "Grade")
+
+# The median grade is 11 in the first and second periods and 12 in the final. The mean grade increases slightly from 11.4 (G1) to 11.6 (G2) and 11.9 (G3).
+
+# ---- Normality Assumption ------------------------------------
+# For the paired t-test the differences between the periods should be normally distributed.
+
+student %>%
+  mutate(diff_G2_G1 = G2 - G1,
+         diff_G3_G2 = G3 - G2,
+         diff_G3_G1 = G3 - G1) %>%
+  shapiro_test(diff_G2_G1, diff_G3_G2, diff_G3_G1)
+
+# All p-values are smaller than 0.05. The differences are not normally distributed, so the paired t-test and repeated measures ANOVA cannot be used. Levene's test is not needed because the groups are not independent (the same students are measured). The non-parametric Friedman test is employed.
+
+# ---- Friedman Test -------------------------------------------
+
+grades_long %>% friedman_test(grade ~ period | student_id)
+
+grades_long %>% friedman_effsize(grade ~ period | student_id)
+
+# p < 0.05 (p = 4.63e-37), so we reject H0. At least one period has a different grade distribution. Kendall's W (0.129) shows a small effect.
+
+# ---- Multiple Comparison -------------------------------------
+
+pairwise.test <- grades_long %>%
+  wilcox_test(grade ~ period, paired = T, p.adjust.method = "bonferroni")
+pairwise.test
+
+# All three pairwise comparisons are significant after the Bonferroni correction (G1-G2: p = 0.001, G1-G3 and G2-G3: p < 0.0001).
+
+ggboxplot(grades_long, x = "period", y = "grade",
+          fill = "period", palette = "jco",
+          facet.by = "school",
+          xlab = "Period", ylab = "Grade")
+
+ggboxplot(grades_long, x = "period", y = "grade",
+          color = "period", palette = "jco",
+          xlab = "Period", ylab = "Grade") +
+  stat_pvalue_manual(pairwise.test, label = "p.adj = {p.adj}",
+                     y.position = c(21, 23.5, 21))
+
+# The same analysis without the students who have a final grade of 0:
+
+grades_long %>%
+  filter(student_id %in% (student %>% filter(G3 > 0))$student_id) %>%
+  friedman_test(grade ~ period | student_id)
+
+# The Friedman test is still significant without the 15 students who have a final grade of 0 (p = 1.76e-42).
+#
+# Conclusion: The grades of the same students change significantly over the year. On average, the grades increase slightly from the first period to the final grade, but the change is small.
+
+# ======================================================================
+# CONCLUSION
+# ======================================================================
+# In this project the Portuguese language course data of 649 secondary school students were analysed. The main findings are:
+#
+# 1. Students of Gabriel Pereira have significantly higher final grades than students of Mousinho da Silveira (Mann-Whitney U test).
+# 2. Weekly study time affects the final grade. Students who study less than 2 hours a week have the lowest grades (Kruskal-Wallis and Dunn tests).
+# 3. Weekend alcohol consumption is related to sex. Male students drink more at weekends (chi-square test).
+# 4. Total alcohol consumption has a weak negative relationship with the final grade, and this relationship is visible mainly for male students (Spearman correlation).
+# 5. The first period grade is a strong predictor of the final grade (Pearson and Spearman correlation).
+# 6. Grades increase slightly but significantly over the three periods (Friedman test).
+#
+# In every hypothesis, normality was first checked with the Shapiro-Wilk test. The data were not normally distributed in any of the analyses, so Levene's test for the equality of variances was not needed and the non-parametric alternatives (Mann-Whitney U, Kruskal-Wallis, Spearman correlation and Friedman test) were used.
+
+# ======================================================================
+# REFERENCES
+# ======================================================================
+# - Cortez, P., & Silva, A. (2008). Using data mining to predict secondary school student performance. In A. Brito & J. Teixeira (Eds.), *Proceedings of 5th FUture BUsiness TEChnology Conference (FUBUTEC 2008)* (pp. 5-12). EUROSIS.
+# - Cortez, P. (2008). Student Performance [Dataset]. UCI Machine Learning Repository. <https://doi.org/10.24432/C5TG7T>
+# - Çene, E. (2026). *Introduction to R Programming Lecture Notes – Fall 2026-2027*. <https://erhancene.github.io/IST3110_2026_2027_FALL/>
+# - Kassambara, A. (2023). *rstatix: Pipe-Friendly Framework for Basic Statistical Tests*. R package. <https://CRAN.R-project.org/package=rstatix>
+# - Kassambara, A. (2023). *ggpubr: 'ggplot2' Based Publication Ready Plots*. R package. <https://CRAN.R-project.org/package=ggpubr>
+# - R Core Team (2026). *R: A Language and Environment for Statistical Computing*. R Foundation for Statistical Computing, Vienna, Austria. <https://www.R-project.org/>
+# - Wickham, H., et al. (2019). Welcome to the tidyverse. *Journal of Open Source Software*, 4(43), 1686.
