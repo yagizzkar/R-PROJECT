@@ -8,7 +8,7 @@ library(dplyr)
 # 2. Veri setini oku (Sutunlar noktali virgul ile ayrildigi icin read.csv2 veya sep=";" kullanilir)
 df <- read.csv("student_performance/student-por.csv", sep = ";", stringsAsFactors = FALSE)
 # 3. Verinin dogru okundugunu kontrol et (33 sutun ayri ayri gorunmeli)
-
+df <- read.csv(file.choose(), sep = ";", stringsAsFactors = FALSE)
 #ilk bakış veride ilk satırlara bakalım
 head(df)
 
@@ -22,7 +22,7 @@ apply(df,2,table)
 library(dplyr)
 
 df <- df %>% 
-  select(school, sex, studytime, Dalc, Walc, G1, G2, G3)
+  select(school, sex, studytime, Dalc, Walc, G1, G2, G3,reason,Medu)
 
 freq_table(df$G3)
 
@@ -283,3 +283,96 @@ stat.hipotez6
 #anlamlı bir fark vardır y
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+######################################################################
+# HİPOTEZ 7 (TEK ÖRNEKLEM T-TESTİ): MS Okulunda Haftada 5-10 Saat Çalışanların Not Ortalaması 12'den Büyük mü?
+# H0: Mousinho da Silveira okulunda haftada 5-10 saat çalışan öğrencilerin dönem not ortalaması 12'ye eşittir (mu = 12).
+# H1: Mousinho da Silveira okulunda haftada 5-10 saat çalışan öğrencilerin dönem not ortalaması 12'den büyüktür (mu > 12).
+######################################################################
+
+# 1. Veri hazırlığı
+df_hipotez7 <- df %>% 
+  filter(school == "MS", studytime == 3, G3 > 0) %>% 
+  mutate(avg_grade = (G1 + G2 + G3) / 3)
+
+# Özet istatistikler
+df_hipotez7 %>% 
+  get_summary_stats(avg_grade, type = "mean_sd")
+
+# 2. Varsayım Kontrolü: Normallik Testi (p > 0.05 -> Normal dağılıyor)
+df_hipotez7 %>% 
+  shapiro_test(avg_grade)
+
+# 3. Tek Örneklem t-testi
+stat.hipotez7 <- df_hipotez7 %>% 
+  t_test(avg_grade ~ 1, mu = 12, alternative = "greater")
+stat.hipotez7
+
+# 4. Görselleştirme
+ggboxplot(df_hipotez7, y = "avg_grade",
+          color = "steelblue",
+          add = "jitter",
+          ylab = "Dönem Not Ortalaması",
+          xlab = "MS Okulu (5-10 Saat Çalışanlar)") +
+  geom_hline(yintercept = 12, linetype = "dashed", color = "red", size = 1)
+
+
+######################################################################
+# HİPOTEZ 8 (LEVENE + BAĞIMSIZ İKİ ÖRNEKLEM T-TESTİ): Ders Dışı Aktivite (activities) vs Not Ortalaması (avg_grade)
+# H0: Aktiviteye katılan ve katılmayan öğrencilerin dönem not ortalamaları eşittir (u1 = u2).
+# H1: Aktiviteye katılan ve katılmayan öğrencilerin dönem not ortalamaları farklıdır (u1 != u2).
+######################################################################
+
+# 1. Veri hazırlığı
+df_hipotez8 <- df %>% 
+  filter(school == "MS", studytime == 3, G3 > 0) %>% 
+  mutate(
+    activities = factor(activities,
+                        levels = c("no", "yes"),
+                        labels = c("Aktivite Yok", "Aktivite Var")),
+    avg_grade = (G1 + G2 + G3) / 3
+  )
+
+# Özet istatistikler (mean ve sd)
+df_hipotez8 %>% 
+  group_by(activities) %>% 
+  get_summary_stats(avg_grade, type = "mean_sd")
+
+# 2. Görselleştirme
+ggboxplot(df_hipotez8, x = "activities", y = "avg_grade",
+          color = "activities",
+          palette = "jco",
+          add = "jitter",
+          xlab = "Ders Dışı Aktivite", ylab = "Dönem Not Ortalaması")
+
+# 3. Varsayım 1: Gruplara göre Normallik Testi (Her iki grupta da p > 0.05 -> Normal dağılıyor)
+df_hipotez8 %>% 
+  group_by(activities) %>% 
+  shapiro_test(avg_grade)
+
+# 4. Varsayım 2: Varyans Homojenliği Testi (Levene Testi -> p = 0.839 > 0.05 -> Varyanslar eşittir)
+df_hipotez8 %>% 
+  levene_test(avg_grade ~ activities)
+
+# 5. Bağımsız İki Örneklem t-testi (Varyanslar eşit olduğu için var.equal = TRUE)
+stat.hipotez8 <- df_hipotez8 %>% 
+  t_test(avg_grade ~ activities, var.equal = TRUE)
+stat.hipotez8
+
+# 6. Sonucu Grafiğe Ekleme
+ggboxplot(df_hipotez8, x = "activities", y = "avg_grade",
+          color = "activities", palette = "jco",
+          add = "jitter",
+          xlab = "Ders Dışı Aktivite", ylab = "Dönem Not Ortalaması") +
+  stat_pvalue_manual(stat.hipotez8, label = "p = {p}", y.position = 18)
